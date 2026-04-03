@@ -1,0 +1,309 @@
+---
+title: "[`r format(Sys.time(), '%d %B %Y')`] Behavioral Analysis"
+output: html_document
+params:
+  results_file: "/Users/aep65/Documents/R Development/Auditory Escape Behavior/example_movement_data.xls"
+  results_sheet: "testdata"
+  meta_file: "/Users/aep65/Documents/R Development/Auditory Escape Behavior/example_metadata.phc" # should be .phc file
+  image_file: "/Users/aep65/Documents/R Development/Auditory Escape Behavior/example.PNG"
+  genotyping_file: "/Users/aep65/Documents/R Development/Auditory Escape Behavior/example_genotyping.xls"
+  genotyping_sheet: "geno"
+  utils_path: "/Users/aep65/Documents/R Development/lab_utils.R"
+  exp_date: "2026-04-01"
+  saveOutput: TRUE
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = FALSE)
+dir.create("output/", showWarnings = FALSE)
+source(params$utils_path) # this should come with every new Rmd
+```
+
+```{r image, echo=FALSE, message=FALSE, fig.width=12, fig.height=6, fig.align="center", warning=FALSE}
+knitr::include_graphics(params$image_file)
+```
+
+Representative image file--all regions, activity traces, full trial.
+
+```{r basic, echo=FALSE, message=FALSE, fig.width=12, fig.height=6, fig.align="center", warning=FALSE}
+library(readr)
+library(datetime)
+library(ggsignif)
+
+# load from excel file
+
+input <- read_excel(params$results_file, sheet = params$results_sheet)
+
+# load metadata
+
+meta <- readLines(params$meta_file)
+
+# isolate vibrational stimuli transitions
+
+stimuli <- meta[grep("<Stimuli>", meta):grep("</Stimuli>", meta)]
+vibe <- stimuli[grep("<StimulusSequence Type=\"Vibration\"", stimuli):grep("/StimulusSequence", stimuli)[2]]
+vibe <- vibe[grep("Transition Type=", vibe)]
+
+# pull to dataframe
+
+type <- str_split_i(vibe, "\"", 2)
+duration <- str_split_i(vibe, "\"", 4)
+duration <- sub('.','',duration) # watch out, this clears the leading zero
+power <- str_split_i(vibe, "\"", 6)
+freq <- str_split_i(vibe, "\"", 10)
+
+vibeDF <- data.frame(type, duration, power, freq)
+vibeDF$seconds <- as.numeric(lubridate::seconds(lubridate::hms(vibeDF$duration)))
+vibeDF$cumSecs <- cumsum(vibeDF$seconds)
+
+# expand edges to step plot
+
+xSec <- 1:max(vibeDF$cumSecs)
+stimX <- data.frame(xSec)
+stimX$step <- match(stimX$xSec, vibeDF$cumSecs)
+stimX$power <- vibeDF$power[stimX$step]
+stimX$id <- "stimulus"
+
+# this loop backfills from edges to generate stimulus step function
+
+for (i in rev(xSec)){
+  if (is.na(stimX$power[i])){
+    stimX$plot[i] <- stimX$plot[i+1]
+  }
+  else{
+    stimX$plot[i] <- stimX$power[i]
+  }
+}
+
+# define conditions
+
+input <- input[!grepl("Name", input$aname),]
+
+index <- read_excel(params$genotyping_file, sheet = params$genotyping_sheet)
+
+all_genotypes <- unique(index$geno)
+saved_genotypes <- unique(index$geno[index$geno != "exclude"])
+
+totalConditions <- length(all_genotypes)
+inclConditions <- length(saved_genotypes)
+
+# assign conditions to regions
+
+combined <- merge(input, index, by.x = "aname")
+
+simple <- data.frame(combined$aname, combined$pn, combined$smldist, combined$lardist, combined$geno) # rename?
+
+simple_sort <- arrange(simple, combined.aname, combined.pn)
+
+means <- aggregate(x=input, list(input$pn), FUN="median")
+
+meansGrp <- simple %>%
+  group_by(combined.pn, combined.geno) %>%
+  select(-combined.aname) %>%
+  summarize(across(where(is.numeric), median, na.rm = TRUE))
+
+# plot all unsorted
+
+y1 <- ggplot()+
+  geom_line(aes(x = pn, y = smldist+lardist, group = aname), color = "grey", data = input)+
+  geom_line(aes(pn, smldist+lardist), color = "black", size = 1, data = means)
+
+# y1 + theme(
+#     axis.text.x = element_text(angle = 45, hjust = 1, face = "bold"),  legend.position = "bottom"
+# )
+```
+
+```{r stim_only, echo=FALSE, message=FALSE, fig.width=12, fig.height=2, fig.align="center", warning=FALSE, include=FALSE}
+
+# all regions, unsorted
+
+y3 <- ggplot(data = stimX, aes(x = xSec, y = plot, group = id))+
+  geom_step()+
+  xlim(0, max(simple$combined.pn))
+
+y3 + theme(
+    axis.text.x = element_blank(),
+    axis.title.x = element_blank(),  
+    legend.position = "top"
+)
+```
+
+```{r all, echo=FALSE, message=FALSE, fig.width=12, fig.height=6, fig.align="center", warning=FALSE}
+
+# plot all sorted, with stimulus step plot
+
+y2 <- ggplot()+
+  
+  # all traces + mean trace sorted by group
+  geom_line(aes(x = combined.pn, y = combined.smldist+combined.lardist, group = combined.aname, color = combined.geno), alpha = 0.25, data = simple)+
+  geom_line(aes(combined.pn, combined.smldist+combined.lardist, color = combined.geno), size = 1, data = meansGrp)+
+  
+  # stimulus plot (note y-axis adjustment)
+  geom_step(aes(x = xSec, y = (as.numeric(plot)/100)-1.5, group = id), data = stimX, direction = "vh")+
+  xlim(0, max(simple$combined.pn))
+
+y2 + theme(
+    axis.text.x = element_text(angle = 45, hjust = 1, face = "bold"),  legend.position = "right"
+)
+```
+
+All activity traces with grouped **median** trace overlaid in bold. Stimulus protocol is plotted below activity plot. Activity has been defined as simple summation of _smldist_ and _lardist_ from ViewPoint output.
+
+```{r ten_sec, echo=FALSE, message=FALSE, fig.width=12, fig.height=8, fig.align="center", warning=FALSE}
+
+# ten second post stimulus plot sorted by group
+
+interval <- 2 # adjust this if different post stimulus interval is desired
+
+stimFrames <- stimX$xSec[stimX$plot > 0]
+
+names <- paste0("stim",seq(1:length(stimFrames)))
+names <- c("pre", names)
+
+startFrames <- c(0, stimFrames)
+endFrames <- startFrames + interval
+nIntervals <- length(startFrames)
+stimMatrix <- data.frame(startFrames, endFrames, names)
+
+simple_sort$interval <- rep(NA, nrow(simple_sort))
+
+# for loop assigns stimulus labels to each such interval
+
+for (i in (1:nIntervals)){
+  simple_sort$interval[stimMatrix$startFrames[i] <= simple_sort$combined.pn & simple_sort$combined.pn <= stimMatrix$endFrames[i]] = stimMatrix$names[i]
+}
+
+# group everything by region
+
+# this initial collection should probably be summation rather than mean
+
+intervalMat <- simple_sort %>% 
+  group_by(combined.aname, combined.geno, interval) %>%
+  summarise(
+    m_lardist = sum(combined.lardist), 
+    sd_lardist = sd(combined.lardist),
+    m_smldist = sum(combined.smldist),
+    sd_smldist = sd(combined.smldist)
+  )
+
+intervalMat$combined.aname <- as.numeric(sub('.','',intervalMat$combined.aname)) # drops leading "A" so that things will line up nice
+intervalMat$type <- gsub('[[:digit:]]+', '', intervalMat$interval) # clears numbers from interval so they can be grouped together
+
+# summarize stimulus categories
+
+se <- function(x) sqrt(var(x)/length(x)) # define standard error formula
+
+secondMat <- intervalMat %>% 
+  group_by(combined.aname, combined.geno, type) %>% 
+  summarise(
+    m2_lardist = mean(m_lardist),
+    s2_lardist = se(m_lardist),
+    m2_smldist = mean(m_smldist),
+    s2_smldist = se(m_smldist)
+  )
+
+secondMat$interval <- NULL
+
+# summarize genotypes
+
+thirdMat <- secondMat %>% 
+  group_by(combined.geno, type) %>% 
+  summarise(
+    m3_lardist = mean(m2_lardist),
+    s3_lardist = se(m2_lardist),
+    m3_smldist = mean(m2_smldist),
+    s3_smldist = se(m2_smldist)
+  )
+
+# drop aname and excluded genotypes
+
+thirdMat$combined.aname <- NULL
+thirdMat <- thirdMat[thirdMat$combined.geno!="exclude",] # removes flagged wells
+
+# plots
+
+# with stimulus identity retained
+
+y4 <- ggplot(data = intervalMat[complete.cases(intervalMat$type),], aes(x = interval, y = (m_smldist + m_lardist), fill = combined.geno))+
+  geom_bar(stat = "identity")
+  #geom_errorbar(aes(ymin = (m_smldist + m_lardist)-(sd_smldist+sd_lardist), ymax = (m_smldist + m_lardist)+(sd_smldist+sd_lardist)))
+
+y4 + facet_wrap(vars(combined.aname), ncol = 6) + theme(
+    axis.text.x = element_text(angle = 45, hjust = 1, face = "bold"),  legend.position = "right"
+)
+
+# averaged across all stimuli
+
+y5 <- ggplot(data = secondMat[complete.cases(secondMat$type),], aes(x = type, y = (m2_smldist + m2_lardist), fill = combined.geno))+
+  geom_bar(stat = "identity")+
+  geom_errorbar(aes(ymin = (m2_smldist + m2_lardist)-(s2_smldist+s2_lardist), ymax = (m2_smldist + m2_lardist)+(s2_smldist+s2_lardist)), width = 0.2)
+
+y5 + facet_wrap(vars(combined.aname), ncol = 6) + theme(
+    axis.text.x = element_text(angle = 45, hjust = 1, face = "bold"),  legend.position = "right"
+)
+```
+
+```{r geno, echo=FALSE, message=FALSE, fig.width=8, fig.height=4, fig.align="left", warning=FALSE}
+
+# averaged by genotype
+
+y6 <- ggplot(data = thirdMat[complete.cases(thirdMat$type),], aes(x = type, y = (m3_smldist + m3_lardist), fill = combined.geno))+
+  geom_bar(stat = "identity")+
+  geom_errorbar(aes(ymin = (m3_smldist + m3_lardist)-(s3_smldist+s3_lardist), ymax = (m3_smldist + m3_lardist)+(s3_smldist+s3_lardist)), width = 0.2)
+
+# use wrap_plots here instead of facet_wrap
+
+y6 + facet_wrap(vars(combined.geno), ncol = 4) + theme(
+    axis.text.x = element_text(angle = 45, hjust = 1, face = "bold"),  legend.position = "right"
+)
+```
+
+Plots of each region, **mean** activity (_smldist_ + _lardist_) over prestimulus and the stimulus intervals, winnowing down from individual trials to grouping by genotype. All error bars are **+/- S.E.M**. You could maybe include or exclude regions on the basis of whether or not there was pretrial movement or whether they participated in the trial at all. Could also plot/monitor habituation, etc.
+
+**There will be a need to write additional code to output and collate data from individual runs. This should embed date, time, and temperature information.**
+
+Following is some of the extracted parameter data--
+
+```{r params, echo=FALSE, message=FALSE, fig.width=12, fig.height=8, fig.align="center", warning=FALSE}
+
+reactable(
+  stimMatrix, pagination = FALSE,
+  defaultColDef = colDef(
+    align = "left")
+    )
+
+reactable(
+  vibeDF, pagination = FALSE,
+    defaultColDef = colDef(
+    align = "left")
+    )
+
+```
+
+```{r output, echo=FALSE, message=FALSE, fig.width=10, fig.height=7, fig.align="center", warning=FALSE, eval = params$saveOutput}
+
+# save all plots as pdfs and export csv for later aggregation
+# csv will be cleaned up secondMat
+
+outMat <- secondMat %>%
+  filter(!is.na(type)) %>%
+  mutate(
+    means = m2_lardist + m2_smldist,
+    vars  = s2_lardist + s2_smldist
+  ) %>%
+  mutate(date = params$exp_date) %>%
+  select(date, fish = combined.aname, geno = combined.geno, type, means, vars)
+# 
+# temp <- secondMat[!is.na(secondMat$type),]
+# temp$means <- temp$m2_lardist + temp$m2_smldist
+# temp$vars <- temp$s2_lardist + temp$s2_smldist
+# 
+# temp <- subset(temp, select = -c(4:7))
+# 
+# outMat <- data.frame(date = params$exp_date, fish = temp$combined.aname, geno = temp$combined.geno, type = temp$type, means = temp$ means, vars = temp$vars)
+
+write.csv(outMat, 
+        file = paste0("output/", params$exp_date, "_perfish.csv"),
+        row.names = FALSE)
+
+```

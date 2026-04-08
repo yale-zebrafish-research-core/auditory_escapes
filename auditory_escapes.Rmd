@@ -2,14 +2,15 @@
 title: "[`r format(Sys.time(), '%d %B %Y')`] Behavioral Analysis"
 output: html_document
 params:
-  results_file: "/Users/aep65/Documents/R Development/Auditory Escape Behavior/example_movement_data.xls"
-  results_sheet: "testdata"
-  meta_file: "/Users/aep65/Documents/R Development/Auditory Escape Behavior/example_metadata.phc" # should be .phc file
-  image_file: "/Users/aep65/Documents/R Development/Auditory Escape Behavior/example.PNG"
-  genotyping_file: "/Users/aep65/Documents/R Development/Auditory Escape Behavior/example_genotyping.xls"
+  results_file: "/Users/aep65/Documents/YZPC Clients ƒ/Hazra, Rasmani/2026-04-07_all_escape_runs/2026-03-30_alagu_10/Movement_Data_10.xlsx"
+  results_sheet: "sheet"
+  meta_file: "/Users/aep65/Documents/YZPC Clients ƒ/Hazra, Rasmani/2026-04-07_all_escape_runs/2026-03-30_alagu_10/20260330-194451.phc" # should be .phc file
+  image_file: "/Users/aep65/Documents/YZPC Clients ƒ/Hazra, Rasmani/2026-04-07_all_escape_runs/2026-03-30_alagu_10/20260330-194451_ZEB8220_CompletePath_Session1.PNG"
+  genotyping_file: "/Users/aep65/Documents/YZPC Clients ƒ/Hazra, Rasmani/2026-04-07_all_escape_runs/2026-03-30_alagu_10/10_genotyping.xls"
   genotyping_sheet: "geno"
   utils_path: "/Users/aep65/Documents/R Development/lab_utils.R"
-  exp_date: "2026-04-01"
+  exp_date: "2026-03-30"
+  plate: "10"
   saveOutput: TRUE
 ---
 
@@ -292,18 +293,11 @@ outMat <- secondMat %>%
     vars  = s2_lardist + s2_smldist
   ) %>%
   mutate(date = params$exp_date) %>%
-  select(date, fish = combined.aname, geno = combined.geno, type, means, vars)
-# 
-# temp <- secondMat[!is.na(secondMat$type),]
-# temp$means <- temp$m2_lardist + temp$m2_smldist
-# temp$vars <- temp$s2_lardist + temp$s2_smldist
-# 
-# temp <- subset(temp, select = -c(4:7))
-# 
-# outMat <- data.frame(date = params$exp_date, fish = temp$combined.aname, geno = temp$combined.geno, type = temp$type, means = temp$ means, vars = temp$vars)
+  mutate(plate = params$plate) %>%
+  select(date, fish = combined.aname, geno = combined.geno, type, means, vars, plate)
 
 write.csv(outMat, 
-        file = paste0("output/", params$exp_date, "_perfish.csv"),
+        file = paste0("output/", params$exp_date, "_", params$plate, "_perfish.csv"),
         row.names = FALSE)
 
 ```

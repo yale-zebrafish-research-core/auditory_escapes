@@ -1,0 +1,91 @@
+---
+title: "[`r format(Sys.time(), '%d %B %Y')`] Aggregated Escapes"
+output: html_document
+params:
+  target_dir: "/Users/aep65/Documents/R Development/Auditory Escape Behavior/output"
+  utils_path: "/Users/aep65/Documents/R Development/lab_utils.R"
+  saveOutput: TRUE
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = FALSE)
+source(params$utils_path) # this should come with every new Rmd
+```
+
+```{r input, echo=FALSE, message=FALSE, fig.width=12, fig.height=6, fig.align="center", warning=FALSE}
+
+# load files and knit together from target_dir
+
+fileList <- list.files(path = params$target_dir, pattern = '*.csv')
+dfList <- sapply(file.path(params$target_dir, fileList), read_csv, simplify = FALSE)
+dfAll <- bind_rows(dfList)
+
+# drop excluded trials
+
+dfAnalyze <- dfAll[dfAll$geno!="exclude",] # removes flagged wells
+
+```
+
+```{r plots, echo=FALSE, message=FALSE, fig.width=12, fig.height=6, fig.align="center", warning=FALSE}
+
+# summarize by genotype
+
+plotMat <- dfAnalyze %>% 
+  group_by(geno, type) %>% 
+  summarise(
+    allMeans = mean(means),
+    allStd = std(means)
+  )
+
+aggregatePlot <- ggplot(data = plotMat[complete.cases(plotMat$type),], aes(x = type, y = allMeans, fill = geno))+
+  geom_bar(stat = "identity")+
+  geom_errorbar(aes(ymin = (allMeans)-(allStd), ymax = (allMeans)+(allStd)), width = 0.2)
+
+aggregatePlot + facet_wrap(vars(geno), ncol = 6) + theme(
+    axis.text.x = element_text(angle = 45, hjust = 1, face = "bold"),  legend.position = "right"
+)
+
+```
+
+### batch test, kruskal-wallis
+
+```{r batch_stats, echo=FALSE, message=FALSE, fig.width=12, fig.height=6, fig.align="center", warning=FALSE}
+
+# stopping down to just look at stimulus intervals
+
+statsMat <- dfAnalyze %>%
+  filter(type=="stim")
+
+# kruskal-wallis omnibus test — if not significant, pairwise results are unreliable
+  kw <- kruskal.test(statsMat$means, statsMat$geno)
+  print(paste0("geno (stim only) — Kruskal-Wallis p = ", round(kw$p.value, 4)))
+  print(paste0("observations: ", nrow(statsMat), " fish from ", length(unique(statsMat$plate)), " plates"))
+
+```
+
+### pairwise test, wilcox, p-value matrix
+
+```{r pairwise_stats, echo=FALSE, message=FALSE, fig.width=12, fig.height=6, fig.align="center", warning=FALSE}
+
+# pairwise comparisons
+  
+  pairwise <- pairwise.wilcox.test(
+    statsMat$means,
+    statsMat$geno,
+    p.adjust.method = "BH"
+  )
+
+reactable(round(pairwise$p.value, digits = 5),
+          defaultColDef = colDef(
+          style = function(value) {
+            if (!is.na(value) && value < 0.05) {
+              # more red = more significant
+              intensity <- 1 - (value / 0.05)
+              list(background = sprintf("rgba(255, 0, 0, %.2f)", intensity * 0.4))
+            }
+          }
+        )
+      )
+
+```
+  
